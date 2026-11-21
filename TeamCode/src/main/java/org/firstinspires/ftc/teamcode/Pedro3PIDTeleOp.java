@@ -8,109 +8,99 @@ import com.pedropathing.follower.ManualDrive;
 import com.pedropathing.math.Pose;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
-import com.qualcomm.robotcore.hardware.DcMotorSimple;
-
-import org.firstinspires.ftc.teamcode.pedro.Constants; // your tuned Constants class
+import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 import com.qualcomm.robotcore.hardware.Servo;
 
-@TeleOp(name = "Field Centric TeleOp (Pedro 3)", group = "TeleOp")
+import org.firstinspires.ftc.teamcode.pedro.Constants;
+
+@TeleOp(name = "Pedro3 Single Gamepad PIDF Tuner", group = "TeleOp")
 public class Pedro3PIDTeleOp extends OpMode {
 
-    private Follower follower;
-
+    // --- Flywheel Variables ---
     private DcMotorEx launcher;
-    private DcMotorEx intake;
+    private double highVelocity = 1400.0;
+    private double lowVelocity = 1050.0;
+    private double curTargetVelocity = highVelocity;
+
+    // Tuning Coefficients
+    private double F = 0.0;
+    private double P = 0.0;
+
+    // Step sizes: 10.0, 1.0, 0.1, 0.01, 0.001
+    private double[] stepSizes = {10.0, 1.0, 0.1, 0.01, 0.001};
+    private int stepIndex = 1; // Starts at 1.0
 
     private boolean launcherOn = false;
-    private boolean intakeOn = false;
 
-    // Tune these as needed (range -1.0 to 1.0)
-    private static final double LAUNCHER_POWER = 1.0;
-    private static final double INTAKE_POWER = 1.0;
-
+    // --- Servo Variables ---
     private Servo servo;
     private boolean servoOpen = false;
-
-    // Replace these with the values you read from the calibration OpMode
-    private static final double SERVO_START_POS = 0.185;  // closed / start position
-    private static final double SERVO_OPEN_POS  = 0.25;  // open position
+    private static final double SERVO_START_POS = 0.185;
+    private static final double SERVO_OPEN_POS  = 0.25;
 
     @Override
     public void init() {
-        follower = Constants.create(hardwareMap);
-
-        // Starting pose if you didn't run an auto first.
-        // Heading here defines which way "forward" is for field-centric driving.
-        follower.setPose(new Pose(0, 0, 0));
 
         launcher = hardwareMap.get(DcMotorEx.class, "launcher");
-        intake = hardwareMap.get(DcMotorEx.class, "intake");
 
-        // Flip either of these if the mechanism spins the wrong way:
-        // launcher.setDirection(DcMotorSimple.Direction.REVERSE);
-        intake.setDirection(DcMotorSimple.Direction.REVERSE);
-
-        launcher.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-        intake.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-
+        // Set launcher to RUN_USING_ENCODER for velocity PIDF control
+        launcher.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
         launcher.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
-        intake.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
 
-        servo = hardwareMap.get(Servo.class, "servo"); // your config name
+        servo = hardwareMap.get(Servo.class, "servo");
         servo.setPosition(SERVO_START_POS);
-    }
 
-    @Override
-    public void start() {
-        // OPTIONAL: if you pass the pose from auto -> TeleOp with an OpModeStorage class
-        // (see Pedro docs), uncomment these two lines:
-        // follower.setPose(OpModeStorage.autonomousEndPose);
-        // follower.update();
+        telemetry.addData("Status", "Single Gamepad Ready.");
+        telemetry.update();
     }
 
     @Override
     public void loop() {
-        DrivePowers powers = ManualDrive.fieldCentric(
-                -gamepad1.left_stick_y,
-                -gamepad1.left_stick_x,
-                -gamepad1.right_stick_x,
-                follower.pose().heading()
-        );
+        // --- 1. Drivetrain (Joysticks) ---
 
-        follower.manual(powers);
-
-        if (gamepad1.startWasPressed()) {
-            Pose current = follower.pose();
-            follower.setPose(new Pose(current.x(), current.y(), Math.toRadians(0)));
-        }
-
-        // A toggles launcher
+        // --- 2. Flywheel On/Off & Speed Toggle ---
         if (gamepad1.aWasPressed()) {
             launcherOn = !launcherOn;
         }
-        launcher.setPower(launcherOn ? LAUNCHER_POWER : 0);
 
-        // Y toggles intake
         if (gamepad1.yWasPressed()) {
-            intakeOn = !intakeOn;
+            curTargetVelocity = (curTargetVelocity == highVelocity) ? lowVelocity : highVelocity;
         }
-        intake.setPower(intakeOn ? INTAKE_POWER : 0);
 
-        // B toggles servo open/closed
-        if (gamepad1.bWasPressed()) {
+        // --- 3. Step Size Selection (Right Bumper replaces B button) ---
+        if (gamepad1.rightBumperWasPressed()) {
+            stepIndex = (stepIndex + 1) % stepSizes.length;
+        }
+        double currentStep = stepSizes[stepIndex];
+
+        // --- 4. Live PIDF Tuning (D-Pad) ---
+        if (gamepad1.dpadLeftWasPressed())  { F -= currentStep; }
+        if (gamepad1.dpadRightWasPressed()) { F += currentStep; }
+        if (gamepad1.dpadUpWasPressed())    { P += currentStep; }
+        if (gamepad1.dpadDownWasPressed())  { P -= currentStep; }
+
+        // Send updated coefficients and velocity to the launcher
+        PIDFCoefficients pidfCoefficients = new PIDFCoefficients(P, 0.0, 0.0, F);
+        launcher.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, pidfCoefficients);
+
+        double target = launcherOn ? curTargetVelocity : 0.0;
+        launcher.setVelocity(target);
+
+        // --- 5. Servo Control ---
+        if (gamepad1.xWasPressed()) {
             servoOpen = !servoOpen;
         }
         servo.setPosition(servoOpen ? SERVO_OPEN_POS : SERVO_START_POS);
 
-        // Must be called every loop
-        follower.update();
-
-        Pose pose = follower.pose();
-        telemetry.addData("X (in)", "%.2f", pose.x());
-        telemetry.addData("Y (in)", "%.2f", pose.y());
-        telemetry.addData("Heading (deg)", "%.1f", Math.toDegrees(pose.heading()));
-        telemetry.addData("Launcher", launcherOn ? "ON" : "OFF");
-        telemetry.addData("Intake", intakeOn ? "ON" : "OFF");
+        telemetry.addData("-------------------------", "-------------------------");
+        telemetry.addData("Launcher Status", launcherOn ? "ON" : "OFF");
+        telemetry.addData("Target Velocity", target);
+        telemetry.addData("Actual Velocity", "%.2f", launcher.getVelocity());
+        telemetry.addData("Error", "%.2f", target - launcher.getVelocity());
+        telemetry.addData("-------------------------", "-------------------------");
+        telemetry.addData("Tuned P", "%.4f", P);
+        telemetry.addData("Tuned F", "%.4f", F);
+        telemetry.addData("Step Size (RB)", "%.4f", currentStep);
         telemetry.addData("Servo", servoOpen ? "OPEN" : "CLOSED");
         telemetry.update();
     }

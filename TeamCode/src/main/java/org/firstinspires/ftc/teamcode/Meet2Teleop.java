@@ -28,8 +28,8 @@ public class Meet2Teleop extends OpMode {
 
     // Measured PIDF Constants and Target Velocity for Launcher
     private static final double LAUNCHER_TARGET_VELOCITY = 1400.0;
-    private static final double TUNED_P = 80;
-    private static final double TUNED_F = 5.0;
+    private static final double TUNED_P = 12;
+    private static final double TUNED_F = 9.0;
 
     private static final double INTAKE_POWER = 1.0;
 
@@ -42,7 +42,7 @@ public class Meet2Teleop extends OpMode {
 
     // Angles are given for the LEFT arm; the right arm is mirrored automatically
     private static final double ARM_START_DEG = 90.0;   // left 6°, right 174°
-    private static final double ARM_STOP_DEG  = 6.0;  // both 90°
+    private static final double ARM_STOP_DEG  = 8.0;  // both 90°
 
     // Macro timing and state variables for Button A
     private ElapsedTime macroTimer = new ElapsedTime();
@@ -53,8 +53,8 @@ public class Meet2Teleop extends OpMode {
     private static final double SPINUP_TIME = 3.5; // Wait 2.0s for launcher to reach speed
     private static final double TOTAL_MACRO_TIME = 7; // Close gate & stop at 5.5s
 
-    private static final double SERVO_START_POS = 0.08;   // closed / start position (must be 0.0 to 1.0)
-    private static final double SERVO_OPEN_POS  = 0.2;   // open position
+    private static final double SERVO_START_POS = 0.505;   // closed / start position (must be 0.0 to 1.0)
+    private static final double SERVO_OPEN_POS  = 0.530;   // open position
 
     // Converts degrees (0-180) to servo position (0.0-1.0)
     private double degToPos(double deg) {
@@ -118,21 +118,23 @@ public class Meet2Teleop extends OpMode {
             follower.setPose(new Pose(current.x(), current.y(), Math.toRadians(0)));
         }
 
-        // --- 2. Manual Launcher Control (X button) ---
-        if (gamepad1.xWasPressed()) {
-            launcherOn = !launcherOn;
-        }
-
         if (!macroRunning) {
             double targetVelocity = launcherOn ? LAUNCHER_TARGET_VELOCITY : 0.0;
             launcher.setVelocity(targetVelocity);
         }
 
         // --- 3. Intake Control (Y button) ---
-        if (gamepad1.yWasPressed()) {
+        if (gamepad1.rightBumperWasPressed()) {
             intakeOn = !intakeOn;
+            intake.setPower(intakeOn ? INTAKE_POWER : 0);
         }
-        intake.setPower(intakeOn ? INTAKE_POWER : 0);
+
+        // --- 3. Intake Control (Y button) ---
+        if (gamepad1.leftBumperWasPressed()) {
+            intakeOn = !intakeOn;
+            intake.setPower(intakeOn ? -INTAKE_POWER : 0);
+        }
+
 
         // --- 4. Button A Macro (Delayed Gate Sequence) ---
         // Stage 1: Press A -> Start launcher ONLY (keep gate closed)
@@ -146,7 +148,7 @@ public class Meet2Teleop extends OpMode {
         }
 
         // --- 4b. Arm Control (B button) ---
-        if (gamepad1.bWasPressed()) {
+        if (gamepad1.xWasPressed()) {
             armUp = !armUp;
             setArms(armUp ? ARM_STOP_DEG : ARM_START_DEG);
         }

@@ -20,7 +20,7 @@ public class BasicAuto extends LinearOpMode {
     private Servo servo;
 
     // Measured PIDF Constants and Target Velocity
-    private static final double LAUNCHER_TARGET_VELOCITY = 1380.0; // Matches your highVelocity from tuner
+    private static final double LAUNCHER_TARGET_VELOCITY = 1390.0; // Matches your highVelocity from tuner
     private static final double TUNED_P = 81;
     private static final double TUNED_F = 5.0;
 
@@ -79,10 +79,11 @@ public class BasicAuto extends LinearOpMode {
             servo.setPosition(SERVO_START_POS);
             launcher.setVelocity(0.0);
 
-            // Step 4: Move backward for 2400 ms
-            telemetry.addData("Status", "Moving Backward 2400 ms");
+            // Step 4: Move backward for 1000 ms
+            telemetry.addData("Status", "Moving Backward 1000 ms");
             telemetry.update();
 
+            sleep(3000);
             front_left_drive.setPower(-0.5);
             back_left_drive.setPower(-0.5);
             front_right_drive.setPower(-0.5);

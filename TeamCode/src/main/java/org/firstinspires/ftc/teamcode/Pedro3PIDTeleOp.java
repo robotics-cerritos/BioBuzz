@@ -35,8 +35,8 @@ public class Pedro3PIDTeleOp extends OpMode {
     // --- Servo Variables ---
     private Servo servo;
     private boolean servoOpen = false;
-    private static final double SERVO_START_POS = 0.185;
-    private static final double SERVO_OPEN_POS  = 0.25;
+    private static final double SERVO_START_POS = 0.505;
+    private static final double SERVO_OPEN_POS  = 0.530;
 
     @Override
     public void init() {

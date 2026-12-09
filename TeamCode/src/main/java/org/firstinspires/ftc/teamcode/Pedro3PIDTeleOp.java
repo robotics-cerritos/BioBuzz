@@ -18,7 +18,7 @@ public class Pedro3PIDTeleOp extends OpMode {
 
     // --- Flywheel Variables ---
     private DcMotorEx launcher;
-    private double highVelocity = 1400.0;
+    private double highVelocity = 1100.0;
     private double lowVelocity = 1050.0;
     private double curTargetVelocity = highVelocity;
 

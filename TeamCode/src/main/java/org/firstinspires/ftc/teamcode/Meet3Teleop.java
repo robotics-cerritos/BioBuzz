@@ -1,0 +1,309 @@
+package org.firstinspires.ftc.teamcode;
+
+import com.pedropathing.drivetrain.DrivePowers;
+import com.pedropathing.follower.Follower;
+import com.pedropathing.follower.ManualDrive;
+import com.pedropathing.math.Pose;
+import com.qualcomm.hardware.limelightvision.LLResult;
+import com.qualcomm.hardware.limelightvision.LLResultTypes;
+import com.qualcomm.hardware.limelightvision.Limelight3A;
+import com.qualcomm.robotcore.eventloop.opmode.OpMode;
+import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
+import com.qualcomm.robotcore.hardware.DcMotorSimple;
+import com.qualcomm.robotcore.hardware.PIDFCoefficients;
+import com.qualcomm.robotcore.hardware.Servo;
+import com.qualcomm.robotcore.util.ElapsedTime;
+import com.qualcomm.robotcore.util.Range;
+
+import org.firstinspires.ftc.robotcore.external.navigation.Pose3D;
+import org.firstinspires.ftc.teamcode.pedro.Constants;
+
+import java.util.List;
+
+@TeleOp(name = "Meet 3 TeleOp (Pedro 3)", group = "TeleOp")
+public class Meet3Teleop extends OpMode {
+
+    private Follower follower;
+    private Limelight3A limelight;
+
+    private DcMotorEx launcher;
+    private DcMotorEx intake;
+
+    private boolean launcherOn = false;
+    private boolean intakeOn = false;
+
+    // Measured PIDF Constants and Fallback / Base Velocity for Launcher
+    private static final double LAUNCHER_TARGET_VELOCITY = 1100.0;
+    // Scale ready threshold relative to LAUNCHER_READY_VELOCITY / LAUNCHER_TARGET_VELOCITY
+    private static final double LAUNCHER_READY_VELOCITY  = 1160.0;
+    private static final double READY_VELOCITY_RATIO     = LAUNCHER_READY_VELOCITY / LAUNCHER_TARGET_VELOCITY;
+    private static final double TUNED_P = 32.75;
+    private static final double TUNED_F = 16.0;
+
+    private static final double AIM_OFFSET_DEG = -4.5; // set to measured TX when aimed straight at the tag
+
+    // Replace with your tested {distanceInches, launcherTicksPerSec} pairs (sorted low to high)
+    private static final double[][] VELOCITY_TABLE = {
+            {9.0, 1050.0},
+            {15.0, 1100.0},
+            {20.0, 1050},
+            {32.0, 1175.0}
+    };
+
+    private static final double METERS_TO_INCHES = 39.3701;
+    private static final double INTAKE_POWER = 1.0;
+
+    private Servo servo;
+    private Servo leftArm;
+    private Servo rightArm;
+
+    private boolean armUp = false;
+
+    // Angles are given for the LEFT arm; the right arm is mirrored automatically
+    private static final double ARM_START_DEG = 90.0;
+    private static final double ARM_STOP_DEG  = 8.0;
+
+    // Macro timing and state variables for Button A
+    private ElapsedTime gateTimer = new ElapsedTime();
+    private boolean macroRunning = false;
+    private boolean gateOpened = false;
+
+    private static final double GATE_OPEN_DURATION = 4.0;
+
+    private static final double SERVO_START_POS = 0.505;
+    private static final double SERVO_OPEN_POS  = 0.530;
+
+    // Range & shot velocity tracking
+    private double lastKnownRangeInches = -1.0;
+    private double activeShotVelocity = LAUNCHER_TARGET_VELOCITY;
+
+    // --- Limelight AprilTag Tracking Constants ---
+    private static final int TARGET_TAG_ID = 40;
+    private static final double KP = 0.02;
+    private static final double MIN_POWER = 0.08;
+    private static final double MAX_POWER = 0.4;
+    private static final double TOLERANCE_DEG = 1.0;
+    // Note: Pedro Pathing uses positive rx = counter-clockwise (left),
+    // whereas your raw motor test used positive = clockwise (right).
+    // Flip between -1.0 and 1.0 if the robot turns away from the tag.
+    private static final double TURN_DIRECTION = -1.0;
+
+    private double degToPos(double deg) {
+        return Math.max(0.0, Math.min(1.0, deg / 180.0));
+    }
+
+    private void setArms(double leftDeg) {
+        leftArm.setPosition(degToPos(leftDeg));
+        rightArm.setPosition(degToPos(180.0 - leftDeg));
+    }
+
+    private double interpolateVelocity(double distanceInches) {
+        if (distanceInches <= VELOCITY_TABLE[0][0]) {
+            return VELOCITY_TABLE[0][1];
+        }
+        int last = VELOCITY_TABLE.length - 1;
+        if (distanceInches >= VELOCITY_TABLE[last][0]) {
+            return VELOCITY_TABLE[last][1];
+        }
+
+        for (int i = 0; i < last; i++) {
+            double d0 = VELOCITY_TABLE[i][0];
+            double v0 = VELOCITY_TABLE[i][1];
+            double d1 = VELOCITY_TABLE[i + 1][0];
+            double v1 = VELOCITY_TABLE[i + 1][1];
+
+            if (distanceInches >= d0 && distanceInches <= d1) {
+                double t = (distanceInches - d0) / (d1 - d0);
+                return v0 + t * (v1 - v0);
+            }
+        }
+        return LAUNCHER_TARGET_VELOCITY;
+    }
+
+    private double computeRangeVelocity() {
+        return (lastKnownRangeInches > 0.0)
+                ? interpolateVelocity(lastKnownRangeInches)
+                : LAUNCHER_TARGET_VELOCITY;
+    }
+
+    @Override
+    public void init() {
+        follower = Constants.create(hardwareMap);
+        follower.setPose(new Pose(0, 0, 0));
+
+        // Initialize Limelight3A
+        limelight = hardwareMap.get(Limelight3A.class, "limelight");
+        limelight.setPollRateHz(100);
+        limelight.pipelineSwitch(0);
+        limelight.start();
+
+        launcher = hardwareMap.get(DcMotorEx.class, "launcher");
+        intake = hardwareMap.get(DcMotorEx.class, "intake");
+
+        intake.setDirection(DcMotorSimple.Direction.REVERSE);
+
+        launcher.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+        PIDFCoefficients pidfCoefficients = new PIDFCoefficients(TUNED_P, 0.0, 0.0, TUNED_F);
+        launcher.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, pidfCoefficients);
+
+        intake.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+
+        launcher.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+        intake.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+
+        servo = hardwareMap.get(Servo.class, "servo");
+        servo.setPosition(SERVO_START_POS);
+
+        leftArm = hardwareMap.get(Servo.class, "left_arm");
+        rightArm = hardwareMap.get(Servo.class, "right_arm");
+        setArms(ARM_START_DEG);
+
+        telemetry.setMsTransmissionInterval(11);
+        telemetry.addData("Status", "Initialized");
+        telemetry.update();
+    }
+
+    @Override
+    public void start() {}
+
+    @Override
+    public void loop() {
+        // --- 1. Limelight Tracking & Range Calculation ---
+        LLResult result = limelight.getLatestResult();
+        boolean targetFound = false;
+        double tx = 0.0;
+        double autoTurnPower = 0.0;
+
+        if (result != null && result.isValid()) {
+            List<LLResultTypes.FiducialResult> fiducials = result.getFiducialResults();
+            for (LLResultTypes.FiducialResult fiducial : fiducials) {
+                if (fiducial.getFiducialId() == TARGET_TAG_ID) {
+                    targetFound = true;
+                    tx = fiducial.getTargetXDegrees();
+
+                    Pose3D robotPose = fiducial.getRobotPoseTargetSpace();
+                    if (robotPose != null && robotPose.getPosition() != null) {
+                        double x = robotPose.getPosition().x;
+                        double y = robotPose.getPosition().y;
+                        lastKnownRangeInches = Math.hypot(x, y) * METERS_TO_INCHES;
+                    }
+                    break;
+                }
+            }
+        }
+
+        double aimError = tx - AIM_OFFSET_DEG;
+
+        if (targetFound && Math.abs(aimError) > TOLERANCE_DEG) {
+            double rawTurn = aimError * KP;
+            rawTurn = Math.signum(rawTurn) * Math.max(Math.abs(rawTurn), MIN_POWER);
+            rawTurn = Range.clip(rawTurn, -MAX_POWER, MAX_POWER);
+            autoTurnPower = rawTurn * TURN_DIRECTION;
+        }
+
+        // --- 2. Drivetrain Control (Hold B to Auto-Aim Rotation) ---
+        double rxInput = -gamepad1.right_stick_x;
+        if (gamepad1.b) {
+            rxInput = targetFound ? autoTurnPower : 0.0;
+        }
+
+        DrivePowers powers = ManualDrive.fieldCentric(
+                -gamepad1.left_stick_y,
+                -gamepad1.left_stick_x,
+                rxInput,
+                follower.pose().heading()
+        );
+        follower.manual(powers);
+
+        if (gamepad1.startWasPressed()) {
+            Pose current = follower.pose();
+            follower.setPose(new Pose(current.x(), current.y(), Math.toRadians(0)));
+        }
+
+        if (!macroRunning) {
+            double targetVelocity = launcherOn ? computeRangeVelocity() : 0.0;
+            launcher.setVelocity(targetVelocity);
+        }
+
+        // --- 3. Intake Control (Bumpers) ---
+        if (gamepad1.rightBumperWasPressed()) {
+            intakeOn = !intakeOn;
+            intake.setPower(intakeOn ? INTAKE_POWER : 0);
+        }
+
+        if (gamepad1.leftBumperWasPressed()) {
+            intakeOn = !intakeOn;
+            intake.setPower(intakeOn ? -INTAKE_POWER : 0);
+        }
+
+        // --- 4. Button A Macro (Range-Scaled Velocity + 4s Gate Sequence) ---
+        if (gamepad1.aWasPressed() && !macroRunning) {
+            macroRunning = true;
+            gateOpened = false;
+            activeShotVelocity = computeRangeVelocity();
+
+            launcher.setVelocity(activeShotVelocity);
+            launcherOn = true;
+        }
+
+        // --- 4b. Arm Control (X button) ---
+        if (gamepad1.xWasPressed()) {
+            armUp = !armUp;
+            setArms(armUp ? ARM_STOP_DEG : ARM_START_DEG);
+        }
+
+        if (macroRunning && !gateOpened) {
+            activeShotVelocity = computeRangeVelocity();
+            launcher.setVelocity(activeShotVelocity);
+        }
+
+        double currentVelocity = Math.abs(launcher.getVelocity());
+        double readyThreshold = activeShotVelocity * READY_VELOCITY_RATIO;
+
+        if (macroRunning && !gateOpened && currentVelocity >= readyThreshold) {
+            servo.setPosition(SERVO_OPEN_POS);
+            gateTimer.reset();
+            gateOpened = true;
+        }
+
+        if (macroRunning && gateOpened && gateTimer.seconds() >= GATE_OPEN_DURATION) {
+            servo.setPosition(SERVO_START_POS);
+            launcher.setVelocity(0.0);
+            launcherOn = false;
+            macroRunning = false;
+            gateOpened = false;
+        }
+
+        // --- 5. Update & Telemetry ---
+        follower.update();
+
+        Pose pose = follower.pose();
+        String macroStatus = "IDLE";
+        if (macroRunning) {
+            macroStatus = gateOpened
+                    ? String.format("FIRING (%.1fs / %.1fs)", gateTimer.seconds(), GATE_OPEN_DURATION)
+                    : "SPINNING UP";
+        }
+
+        telemetry.addData("X (in)", "%.2f", pose.x());
+        telemetry.addData("Y (in)", "%.2f", pose.y());
+        telemetry.addData("Heading (deg)", "%.1f", Math.toDegrees(pose.heading()));
+        telemetry.addData("Range (in)", lastKnownRangeInches > 0 ? "%.1f" : "NONE", lastKnownRangeInches);
+        telemetry.addData("Tag " + TARGET_TAG_ID, targetFound ? String.format("FOUND (TX: %.2f deg)", tx) : "NOT IN VIEW");
+        telemetry.addData("Auto-Aim (Hold B)", gamepad1.b ? (targetFound && Math.abs(tx) <= TOLERANCE_DEG ? "ALIGNED" : "ACTIVE") : "OFF");
+        telemetry.addData("Macro Status", macroStatus);
+        telemetry.addData("Shot Target / Actual", "%.0f / %.1f", macroRunning ? activeShotVelocity : (launcherOn ? computeRangeVelocity() : 0.0), currentVelocity);
+        telemetry.addData("Intake", intakeOn ? "ON" : "OFF");
+        telemetry.addData("Arm", armUp ? "DOWN" : "UP");
+        telemetry.update();
+    }
+
+    @Override
+    public void stop() {
+        if (limelight != null) {
+            limelight.stop();
+        }
+    }
+}

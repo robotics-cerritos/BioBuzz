@@ -37,10 +37,10 @@ public class Meet3Teleop extends OpMode {
     // Measured PIDF Constants and Fallback / Base Velocity for Launcher
     private static final double LAUNCHER_TARGET_VELOCITY = 1100.0;
     // Scale ready threshold relative to LAUNCHER_READY_VELOCITY / LAUNCHER_TARGET_VELOCITY
-    private static final double LAUNCHER_READY_VELOCITY  = 1160.0;
+    private static final double LAUNCHER_READY_VELOCITY  = 1130.0;
     private static final double READY_VELOCITY_RATIO     = LAUNCHER_READY_VELOCITY / LAUNCHER_TARGET_VELOCITY;
-    private static final double TUNED_P = 32.75;
-    private static final double TUNED_F = 16.0;
+    private static final double TUNED_P = 127.6;
+    private static final double TUNED_F = 18.1;
 
     private static final double AIM_OFFSET_DEG = -4.5; // set to measured TX when aimed straight at the tag
 
@@ -49,6 +49,7 @@ public class Meet3Teleop extends OpMode {
             {9.0, 1050.0},
             {15.0, 1100.0},
             {20.0, 1050},
+            {25.0, 1175},
             {32.0, 1175.0}
     };
 
@@ -63,7 +64,12 @@ public class Meet3Teleop extends OpMode {
 
     // Angles are given for the LEFT arm; the right arm is mirrored automatically
     private static final double ARM_START_DEG = 90.0;
-    private static final double ARM_STOP_DEG  = 8.0;
+    private static final double ARM_STOP_DEG  = 10.0;
+    // Trigger hysteresis thresholds to prevent flicker
+    private static final double TRIGGER_PRESS_THRESHOLD = 0.50;
+    private static final double TRIGGER_RESET_THRESHOLD = 0.15;
+    private boolean rightTriggerArmed = true;
+    private boolean leftTriggerArmed = true;
 
     // Macro timing and state variables for Button A
     private ElapsedTime gateTimer = new ElapsedTime();
@@ -72,7 +78,7 @@ public class Meet3Teleop extends OpMode {
 
     private static final double GATE_OPEN_DURATION = 4.0;
 
-    private static final double SERVO_START_POS = 0.505;
+    private static final double SERVO_START_POS = 0.475;
     private static final double SERVO_OPEN_POS  = 0.530;
 
     // Range & shot velocity tracking
@@ -80,7 +86,8 @@ public class Meet3Teleop extends OpMode {
     private double activeShotVelocity = LAUNCHER_TARGET_VELOCITY;
 
     // --- Limelight AprilTag Tracking Constants ---
-    private static final int TARGET_TAG_ID = 40;
+    private static final int TAG_A = 40;
+    private static final int TAG_B = 44;
     private static final double KP = 0.02;
     private static final double MIN_POWER = 0.08;
     private static final double MAX_POWER = 0.4;
@@ -170,26 +177,42 @@ public class Meet3Teleop extends OpMode {
 
     @Override
     public void loop() {
-        // --- 1. Limelight Tracking & Range Calculation ---
         LLResult result = limelight.getLatestResult();
         boolean targetFound = false;
+        int matchedTagId = -1;
         double tx = 0.0;
         double autoTurnPower = 0.0;
 
         if (result != null && result.isValid()) {
-            List<LLResultTypes.FiducialResult> fiducials = result.getFiducialResults();
-            for (LLResultTypes.FiducialResult fiducial : fiducials) {
-                if (fiducial.getFiducialId() == TARGET_TAG_ID) {
-                    targetFound = true;
-                    tx = fiducial.getTargetXDegrees();
+            LLResultTypes.FiducialResult tagA = null;
+            LLResultTypes.FiducialResult tagB = null;
 
-                    Pose3D robotPose = fiducial.getRobotPoseTargetSpace();
-                    if (robotPose != null && robotPose.getPosition() != null) {
-                        double x = robotPose.getPosition().x;
-                        double y = robotPose.getPosition().y;
-                        lastKnownRangeInches = Math.hypot(x, y) * METERS_TO_INCHES;
-                    }
-                    break;
+            for (LLResultTypes.FiducialResult fiducial : result.getFiducialResults()) {
+                int id = fiducial.getFiducialId();
+                if (id == TAG_A) {
+                    tagA = fiducial;
+                } else if (id == TAG_B) {
+                    tagB = fiducial;
+                }
+            }
+
+            LLResultTypes.FiducialResult activeTag = null;
+            if (tagA != null) {
+                activeTag = tagA;
+            } else if (tagB != null) {
+                activeTag = tagB;
+            }
+
+            if (activeTag != null) {
+                targetFound = true;
+                matchedTagId = activeTag.getFiducialId();
+                tx = activeTag.getTargetXDegrees();
+
+                Pose3D robotPose = activeTag.getRobotPoseTargetSpace();
+                if (robotPose != null && robotPose.getPosition() != null) {
+                    double x = robotPose.getPosition().x;
+                    double y = robotPose.getPosition().y;
+                    lastKnownRangeInches = Math.hypot(x, y) * METERS_TO_INCHES;
                 }
             }
         }
@@ -205,7 +228,7 @@ public class Meet3Teleop extends OpMode {
 
         // --- 2. Drivetrain Control (Hold B to Auto-Aim Rotation) ---
         double rxInput = -gamepad1.right_stick_x;
-        if (gamepad1.b) {
+        if (gamepad1.right_bumper) {
             rxInput = targetFound ? autoTurnPower : 0.0;
         }
 
@@ -227,15 +250,24 @@ public class Meet3Teleop extends OpMode {
             launcher.setVelocity(targetVelocity);
         }
 
-        // --- 3. Intake Control (Bumpers) ---
-        if (gamepad1.rightBumperWasPressed()) {
-            intakeOn = !intakeOn;
-            intake.setPower(intakeOn ? INTAKE_POWER : 0);
+        // --- 3. Intake Control (Right Trigger = Forward, Left Trigger = Reverse) ---
+        if (gamepad1.right_trigger < TRIGGER_RESET_THRESHOLD) {
+            rightTriggerArmed = true;
+        }
+        if (gamepad1.left_trigger < TRIGGER_RESET_THRESHOLD) {
+            leftTriggerArmed = true;
         }
 
-        if (gamepad1.leftBumperWasPressed()) {
+        if (gamepad1.right_trigger > TRIGGER_PRESS_THRESHOLD && rightTriggerArmed) {
             intakeOn = !intakeOn;
-            intake.setPower(intakeOn ? -INTAKE_POWER : 0);
+            intake.setPower(intakeOn ? INTAKE_POWER : 0.0);
+            rightTriggerArmed = false;
+        }
+
+        if (gamepad1.left_trigger > TRIGGER_PRESS_THRESHOLD && leftTriggerArmed) {
+            intakeOn = !intakeOn;
+            intake.setPower(intakeOn ? -INTAKE_POWER : 0.0);
+            leftTriggerArmed = false;
         }
 
         // --- 4. Button A Macro (Range-Scaled Velocity + 4s Gate Sequence) ---
@@ -291,7 +323,10 @@ public class Meet3Teleop extends OpMode {
         telemetry.addData("Y (in)", "%.2f", pose.y());
         telemetry.addData("Heading (deg)", "%.1f", Math.toDegrees(pose.heading()));
         telemetry.addData("Range (in)", lastKnownRangeInches > 0 ? "%.1f" : "NONE", lastKnownRangeInches);
-        telemetry.addData("Tag " + TARGET_TAG_ID, targetFound ? String.format("FOUND (TX: %.2f deg)", tx) : "NOT IN VIEW");
+        telemetry.addData(
+                "Tracked Tag",
+                targetFound ? String.format("ID %d (TX: %.2f deg)", matchedTagId, tx) : "NONE IN VIEW"
+        );
         telemetry.addData("Auto-Aim (Hold B)", gamepad1.b ? (targetFound && Math.abs(tx) <= TOLERANCE_DEG ? "ALIGNED" : "ACTIVE") : "OFF");
         telemetry.addData("Macro Status", macroStatus);
         telemetry.addData("Shot Target / Actual", "%.0f / %.1f", macroRunning ? activeShotVelocity : (launcherOn ? computeRangeVelocity() : 0.0), currentVelocity);

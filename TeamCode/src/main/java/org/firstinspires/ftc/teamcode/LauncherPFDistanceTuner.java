@@ -19,14 +19,14 @@ public class LauncherPFDistanceTuner extends OpMode {
     private static final int TARGET_TAG_ID = 40;
     private static final double METERS_TO_INCHES = 39.3701;
 
-    private static final double DEFAULT_P = 32.75;
-    private static final double DEFAULT_F = 16.0;
+    private static final double DEFAULT_P = 127.6;
+    private static final double DEFAULT_F = 18.1;
     private static final double DEFAULT_VELOCITY = 1100.0;
 
     private enum TunableParam {
         F(0.25, 1.0),
         P(0.5, 2.0),
-        TARGET_VEL(25.0, 100.0);
+        TARGET_VEL(5.0, 100.0);
 
         final double fineStep;
         final double coarseStep;

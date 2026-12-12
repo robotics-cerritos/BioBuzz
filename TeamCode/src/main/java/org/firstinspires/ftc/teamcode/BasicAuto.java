@@ -7,7 +7,7 @@ import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 import com.qualcomm.robotcore.hardware.Servo;
 
-@Autonomous(name = "Basic Forward and Back with Launch", group = "Autonomous")
+@Autonomous(name = "Simple Launch", group = "Autonomous")
 public class BasicAuto extends LinearOpMode {
 
     private DcMotor front_left_drive;

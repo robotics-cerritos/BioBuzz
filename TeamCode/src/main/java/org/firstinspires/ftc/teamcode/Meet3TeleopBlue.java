@@ -46,7 +46,9 @@ public class Meet3TeleopBlue extends OpMode {
             {15.0, 1100.0},
             {20.0, 1050},
             {25.0, 1175},
-            {32.0, 1175.0}
+            {32.0, 1175.0},
+            {33, 1130.0},
+            {42.0 , 1250}
     };
 
     private static final double METERS_TO_INCHES = 39.3701;

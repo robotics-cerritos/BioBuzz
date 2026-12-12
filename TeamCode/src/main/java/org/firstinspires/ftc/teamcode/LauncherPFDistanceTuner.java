@@ -16,7 +16,7 @@ import java.util.List;
 @TeleOp(name = "Launcher P/F + Distance Tuner", group = "Tuning")
 public class LauncherPFDistanceTuner extends OpMode {
 
-    private static final int TARGET_TAG_ID = 40;
+    private static final int TARGET_TAG_ID = 39;
     private static final double METERS_TO_INCHES = 39.3701;
 
     private static final double DEFAULT_P = 127.6;
